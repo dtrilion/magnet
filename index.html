@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>WebAR / 3D Bar Magnet Field Visualization</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0b0f19;
+      color: #f1f5f9;
+      overflow: hidden;
+      width: 100vw;
+      height: 100vh;
+    }
+    #camera-feed {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      display: none;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+    #hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 10;
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 14px;
+      padding: 16px;
+      width: 300px;
+      max-width: calc(100vw - 32px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+    h1 {
+      font-size: 1rem;
+      font-weight: 700;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .badge {
+      font-size: 0.7rem;
+      background: #2563eb;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    p.subtitle {
+      font-size: 0.78rem;
+      color: #94a3b8;
+      margin-bottom: 12px;
+      line-height: 1.35;
+    }
+    .control-group {
+      margin-bottom: 11px;
+    }
+    label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      margin-bottom: 4px;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #38bdf8;
+      cursor: pointer;
+    }
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    button {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    button:hover {
+      background: #334155;
+      border-color: #38bdf8;
+    }
+    button.active {
+      background: #0284c7;
+      border-color: #38bdf8;
+    }
+    #readout {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(148, 163, 184, 0.2);
+      font-size: 0.75rem;
+      color: #94a3b8;
+      display: flex;
+      justify-content: space-between;
+    }
+    #readout span strong {
+      color: #38bdf8;
+      font-family: monospace;
+    }
+    #ARButton {
+      bottom: 20px !important;
+      font-family: inherit !important;
+      font-weight: 600 !important;
+      border-radius: 999px !important;
+      padding: 12px 24px !important;
+      background: rgba(15, 23, 42, 0.9) !important;
+      border: 1px solid #38bdf8 !important;
+    }
+  </style>
+
+  <!-- Import Map for Three.js r187 -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <video id="camera-feed" autoplay playsinline muted></video>
+  <div id="canvas-container"></div>
+
+  <div id="hud">
+    <h1>
+      3D / WebAR Bar Magnet
+      <span class="badge">B-Field Sim</span>
+    </h1>
+    <p class="subtitle">Drag to orbit, scroll to zoom, or tap <strong>START AR</strong> on WebXR devices.</p>
+
+    <div class="control-group">
+      <label>
+        <span>Field Line Density</span>
+        <span id="density-val">16 lines</span>
+      </label>
+      <input type="range" id="density" min="8" max="28" step="4" value="16" />
+    </div>
+
+    <div class="control-group">
+      <label>
+        <span>Flux Animation Speed</span>
+        <span id="speed-val">1.0x</span>
+      </label>
+      <input type="range" id="speed" min="0" max="3" step="0.2" value="1" />
+    </div>
+
+    <div class="control-group">
+      <label>
+        <span>Compass Probe Position</span>
+        <span id="probe-val">45°</span>
+      </label>
+      <input type="range" id="probe-angle" min="0" max="360" step="5" value="45" />
+    </div>
+
+    <div class="btn-row">
+      <button id="btn-flip">Flip Polarity (N ↔ S)</button>
+      <button id="btn-cam">Camera AR Fallback</button>
+    </div>
+
+    <div id="readout">
+      <span>Probe |B|: <strong id="b-mag">0.00 mT</strong></span>
+      <span>Poles: <strong id="pole-state">N (Red) → S (Blue)</strong></span>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { ARButton } from 'three/addons/webxr/ARButton.js';
+
+    // --- 1. Scene, Camera & WebXR Renderer Setup ---
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.05, 50);
+    camera.position.set(0, 1.4, 3.2);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.xr.enabled = true;
+    container.appendChild(renderer.domElement);
+
+    // Native WebXR AR Button (Android Chrome / Quest / VisionOS)
+    const arButton = ARButton.createButton(renderer, {
+      requiredFeatures: ['hit-test'],
+      optionalFeatures: ['dom-overlay'],
+      domOverlay: { root: document.body }
+    });
+    document.body.appendChild(arButton);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+
+    // --- 2. Lighting & Reference Grid ---
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.75);
+    scene.add(ambientLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+    dirLight.position.set(3, 5, 4);
+    scene.add(dirLight);
+
+    const gridHelper = new THREE.GridHelper(4, 20, 0x334155, 0x1e293b);
+    gridHelper.position.y = -0.9;
+    scene.add(gridHelper);
+
+    // Root group for the entire magnet system (scaled down nicely in WebXR)
+    const magnetRoot = new THREE.Group();
+    scene.add(magnetRoot);
+
+    renderer.xr.addEventListener('sessionstart', () => {
+      gridHelper.visible = false;
+      magnetRoot.scale.setScalar(0.35);
+      magnetRoot.position.set(0, -0.1, -0.8);
+    });
+
+    renderer.xr.addEventListener('sessionend', () => {
+      gridHelper.visible = true;
+      magnetRoot.scale.setScalar(1);
+      magnetRoot.position.set(0, 0, 0);
+    });
+
+    // --- 3. Build 3D Bar Magnet with Canvas Pole Labels ---
+    const MAGNET_LENGTH = 1.4;
+    const HALF_L = MAGNET_LENGTH / 2;
+    const MAGNET_W = 0.36;
+    const MAGNET_H = 0.24;
+    let polarity = 1; // +1: Right is North (+x), Left is South (-x)
+
+    function createPoleTexture(letter, bgColor) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = bgColor;
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 140px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(letter, 128, 134);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const northMat = new THREE.MeshStandardMaterial({
+      map: createPoleTexture('N', '#dc2626'),
+      roughness: 0.35,
+      metalness: 0.2
+    });
+    const southMat = new THREE.MeshStandardMaterial({
+      map: createPoleTexture('S', '#2563eb'),
+      roughness: 0.35,
+      metalness: 0.2
+    });
+
+    const magnetGroup = new THREE.Group();
+    const halfGeo = new THREE.BoxGeometry(HALF_L, MAGNET_H, MAGNET_W);
+
+    const northMesh = new THREE.Mesh(halfGeo, northMat);
+    northMesh.position.x = HALF_L / 2;
+
+    const southMesh = new THREE.Mesh(halfGeo, southMat);
+    southMesh.position.x = -HALF_L / 2;
+
+    magnetGroup.add(northMesh, southMesh);
+    magnetRoot.add(magnetGroup);
+
+    // --- 4. Physics Engine: 3D Magnetic Dipole / Two-Monopole Field ---
+    // Computes B-field vector at any 3D point p using Coulombic magnetic pole model
+    function computeBField(p) {
+      const poleOffset = HALF_L * 0.88 * polarity;
+      const rNorth = new THREE.Vector3(poleOffset, 0, 0);
+      const rSouth = new THREE.Vector3(-poleOffset, 0, 0);
+
+      const dN = new THREE.Vector3().subVectors(p, rNorth);
+      const dS = new THREE.Vector3().subVectors(p, rSouth);
+
+      const distN = Math.max(dN.length(), 0.08);
+      const distS = Math.max(dS.length(), 0.08);
+
+      // B = (r - r_N)/|r - r_N|^3 - (r - r_S)/|r - r_S|^3
+      dN.divideScalar(Math.pow(distN, 3));
+      dS.divideScalar(Math.pow(distS, 3));
+
+      return dN.sub(dS);
+    }
+
+    // RK4 Numerical Integration to trace smooth 3D field lines
+    function traceFieldLine(seedPoint) {
+      const points = [seedPoint.clone()];
+      let curr = seedPoint.clone();
+      const stepSize = 0.045;
+      const maxSteps = 160;
+      const targetPole = new THREE.Vector3(-HALF_L * 0.88 * polarity, 0, 0);
+
+      for (let i = 0; i < maxSteps; i++) {
+        const k1 = computeBField(curr).normalize();
+        const k2 = computeBField(curr.clone().addScaledVector(k1, stepSize * 0.5)).normalize();
+        const k3 = computeBField(curr.clone().addScaledVector(k2, stepSize * 0.5)).normalize();
+        const k4 = computeBField(curr.clone().addScaledVector(k3, stepSize)).normalize();
+
+        const dir = k1
+          .addScaledVector(k2, 2)
+          .addScaledVector(k3, 2)
+          .add(k4)
+          .divideScalar(6)
+          .normalize();
+
+        curr = curr.clone().addScaledVector(dir, stepSize);
+        points.push(curr.clone());
+
+        // Stop if line reaches South pole or escapes bounds
+        if (curr.distanceTo(targetPole) < 0.14 || curr.length() > 3.6) break;
+      }
+      return points;
+    }
+
+    // --- 5. Field Lines & Animated Flux Particles ---
+    const fieldGroup = new THREE.Group();
+    magnetRoot.add(fieldGroup);
+    let fluxParticles = [];
+
+    function rebuildFieldLines(lineCount) {
+      while (fieldGroup.children.length > 0) {
+        const child = fieldGroup.children[0];
+        if (child.geometry) child.geometry.dispose();
+        fieldGroup.remove(child);
+      }
+      fluxParticles = [];
+
+      const lineMat = new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.45
+      });
+
+      const coneGeo = new THREE.ConeGeometry(0.028, 0.085, 8);
+      coneGeo.rotateX(Math.PI / 2); // Align cone tip with +Z for lookAt()
+      const coneMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+
+      const rings = 2;
+      const linesPerRing = Math.floor(lineCount / rings);
+      const startX = HALF_L * 0.92 * polarity;
+
+      for (let r = 0; r < rings; r++) {
+        const radius = r === 0 ? 0.07 : 0.14;
+        for (let i = 0; i < linesPerRing; i++) {
+          const angle = (i / linesPerRing) * Math.PI * 2 + (r * Math.PI) / linesPerRing;
+          const seed = new THREE.Vector3(
+            startX,
+            Math.cos(angle) * radius,
+            Math.sin(angle) * radius
+          );
+
+          const pts = traceFieldLine(seed);
+          if (pts.length < 4) continue;
+
+          const curve = new THREE.CatmullRomCurve3(pts);
+          const geo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(72));
+          const line = new THREE.Line(geo, lineMat);
+          fieldGroup.add(line);
+
+          // Add 2 animated directional flux arrows per field line
+          for (let p = 0; p < 2; p++) {
+            const arrow = new THREE.Mesh(coneGeo, coneMat);
+            fieldGroup.add(arrow);
+            fluxParticles.push({
+              mesh: arrow,
+              curve: curve,
+              t: (p * 0.5 + (i / linesPerRing) * 0.3) % 1
+            });
+          }
+        }
+      }
+    }
+
+    // --- 6. Interactive 3D Compass Probe ---
+    const compassGroup = new THREE.Group();
+    const ringGeo = new THREE.TorusGeometry(0.11, 0.012, 12, 32);
+    const ringMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.6, roughness: 0.2 });
+    const compassRing = new THREE.Mesh(ringGeo, ringMat);
+    compassRing.rotation.x = Math.PI / 2;
+
+    const needleN = new THREE.Mesh(
+      new THREE.ConeGeometry(0.025, 0.09, 12).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xef4444 })
+    );
+    needleN.position.z = 0.045;
+
+    const needleS = new THREE.Mesh(
+      new THREE.ConeGeometry(0.025, 0.09, 12).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xf8fafc })
+    );
+    needleS.position.z = -0.045;
+
+    compassGroup.add(compassRing, needleN, needleS);
+    magnetRoot.add(compassGroup);
+
+    const bMagEl = document.getElementById('b-mag');
+    function updateCompassProbe(deg) {
+      const rad = THREE.MathUtils.degToRad(deg);
+      const orbitR = 1.15;
+      const pos = new THREE.Vector3(Math.cos(rad) * orbitR, 0.05, Math.sin(rad) * orbitR);
+      compassGroup.position.copy(pos);
+
+      const B = computeBField(pos);
+      const magnitudeMT = (B.length() * 14.5).toFixed(2);
+      bMagEl.textContent = `${magnitudeMT} mT`;
+
+      const target = pos.clone().add(B.normalize());
+      compassGroup.lookAt(target);
+    }
+
+    // --- 7. UI Controls & Camera AR Fallback ---
+    const densityInput = document.getElementById('density');
+    const speedInput = document.getElementById('speed');
+    const probeInput = document.getElementById('probe-angle');
+    let flowSpeed = 1.0;
+
+    densityInput.addEventListener('input', (e) => {
+      const val = parseInt(e.target.value, 10);
+      document.getElementById('density-val').textContent = `${val} lines`;
+      rebuildFieldLines(val);
+    });
+
+    speedInput.addEventListener('input', (e) => {
+      flowSpeed = parseFloat(e.target.value);
+      document.getElementById('speed-val').textContent = `${flowSpeed.toFixed(1)}x`;
+    });
+
+    probeInput.addEventListener('input', (e) => {
+      const deg = parseInt(e.target.value, 10);
+      document.getElementById('probe-val').textContent = `${deg}°`;
+      updateCompassProbe(deg);
+    });
+
+    document.getElementById('btn-flip').addEventListener('click', () => {
+      polarity *= -1;
+      magnetGroup.rotation.y = polarity === 1 ? 0 : Math.PI;
+      document.getElementById('pole-state').textContent =
+        polarity === 1 ? 'N (Red) → S (Blue)' : 'S (Blue) ← N (Red)';
+      rebuildFieldLines(parseInt(densityInput.value, 10));
+      updateCompassProbe(parseInt(probeInput.value, 10));
+    });
+
+    // Camera Passthrough Fallback (for iOS Safari / desktop webcams without WebXR)
+    const videoEl = document.getElementById('camera-feed');
+    const camBtn = document.getElementById('btn-cam');
+    let camStream = null;
+
+    camBtn.addEventListener('click', async () => {
+      if (camStream) {
+        camStream.getTracks().forEach((t) => t.stop());
+        camStream = null;
+        videoEl.style.display = 'none';
+        gridHelper.visible = true;
+        camBtn.classList.remove('active');
+        camBtn.textContent = 'Camera AR Fallback';
+        return;
+      }
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' },
+          audio: false
+        });
+        videoEl.srcObject = camStream;
+        videoEl.style.display = 'block';
+        gridHelper.visible = false;
+        camBtn.classList.add('active');
+        camBtn.textContent = 'Stop Camera AR';
+      } catch (err) {
+        alert('Camera access unavailable or requires HTTPS.');
+      }
+    });
+
+    // Initialize simulation
+    rebuildFieldLines(16);
+    updateCompassProbe(45);
+
+    // --- 8. Animation Loop ---
+    const timer = new THREE.Timer();
+    renderer.setAnimationLoop((timestamp) => {
+      timer.update(timestamp);
+      const delta = timer.getDelta();
+
+      if (flowSpeed > 0) {
+        for (const p of fluxParticles) {
+          p.t = (p.t + delta * 0.28 * flowSpeed) % 1;
+          const pos = p.curve.getPointAt(p.t);
+          const tangent = p.curve.getTangentAt(p.t);
+          p.mesh.position.copy(pos);
+          p.mesh.lookAt(pos.clone().add(tangent));
+        }
+      }
+
+      if (!renderer.xr.isPresenting) {
+        controls.update();
+      }
+      renderer.render(scene, camera);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
